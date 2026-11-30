@@ -1,0 +1,74 @@
+// Build logic shared by every Minecraft version.
+//
+// Each project under versions/ applies this file right after its Loom plugin:
+//
+//   apply from: file("../../gradle/version-common.gradle")
+//
+// and keeps only what differs per version: the Loom plugin id and version, the
+// mapping mode, the dependencies, and the two resource files in src/main.
+//
+// Preconditions: the Loom plugin is applied (the loom extension exists) and the
+// java plugin is applied by Loom (sourceSets and the java extension exist).
+//
+// Reads java_version from the applying project's gradle.properties; that value
+// is both the javac --release level and the class file target of the sources jar.
+
+def outputDir = file("$rootDir/../../output")
+def javaTarget = JavaVersion.toVersion(project.java_version)
+
+loom {
+	mods {
+		"robusttick" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+// Java sources and translations are shared by every target and live in
+// ../../common. Only the mod metadata and the Mixin compatibility level differ
+// per version and stay in the project's own resources.
+sourceSets {
+	main {
+		java {
+			srcDir "../../common/src/main/java"
+		}
+		resources {
+			srcDir "../../common/src/main/resources"
+		}
+	}
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = javaTarget.majorVersion as int
+}
+
+java {
+	withSourcesJar()
+
+	sourceCompatibility = javaTarget
+	targetCompatibility = javaTarget
+}
+
+// Release artifacts go to the repository-level output/ directory, so a finished
+// build is visible without descending into versions/<version>/build/libs.
+//
+// Which tasks own the release jar depends on the Loom line. When the project
+// remaps (1.21.x: obfuscated runtime), the remapped jars are the release and the
+// plain ones stay in build/devlibs. When it does not (26.x: official names at
+// runtime), Loom creates no remap tasks at all and the plain jars are final.
+// remap_jar in gradle.properties selects the pair; matching() is live so it also
+// catches tasks Loom registers after this script runs.
+def releaseTaskNames = project.remap_jar.toBoolean() ? ['remapJar', 'remapSourcesJar'] : ['jar', 'sourcesJar']
+
+tasks.matching { it.name in releaseTaskNames }.configureEach {
+	destinationDirectory = outputDir
+}

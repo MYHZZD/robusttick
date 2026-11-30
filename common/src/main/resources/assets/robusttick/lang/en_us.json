@@ -1,0 +1,9 @@
+{
+	"robusttick.command.enabled": "Robust tick enabled: one server tick and one client tick now alternate one-for-one; every tick waits for all deferred work and for the client to receive and apply the terrain it needs. Flashback owns recording and playback timing.",
+	"robusttick.command.disabled": "Robust tick disabled: the client tick is no longer coupled to the server tick, and the server returned to its configured tick rate.",
+	"robusttick.command.not_enabled": "Robust tick is not enabled.",
+	"robusttick.command.status": "Robust tick: %s server rounds opened, %s client ticks completed, %s rounds cancelled, %s unpaired client ticks in %s s, i.e. %s ticks per second.",
+	"robusttick.command.status_mismatch": "Robust tick: %s rounds have no completed client tick and %s client ticks were not admitted; this recording is not a clean one-to-one sequence.",
+	"robusttick.command.status_phases": "Robust tick per round: deferred work %s ms, terrain %s ms, flush %s ms, client wait %s ms.",
+	"robusttick.command.aborted": "Robust tick switched itself off: %s"
+}

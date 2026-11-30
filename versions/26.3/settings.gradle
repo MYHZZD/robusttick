@@ -1,0 +1,14 @@
+pluginManagement {
+	repositories {
+		maven {
+			name = 'Fabric'
+			url = 'https://maven.fabricmc.net/'
+		}
+		mavenCentral()
+		gradlePluginPortal()
+	}
+}
+
+// The project name also names the build output: robusttick-26.3-<version>.jar.
+// The mod id inside fabric.mod.json stays "robusttick".
+rootProject.name = 'robusttick-26.3'

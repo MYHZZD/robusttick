@@ -1,0 +1,22 @@
+{
+	"schemaVersion": 1,
+	"id": "robusttick",
+	"version": "${version}",
+	"name": "Robust Tick",
+	"description": "Advances the world one complete tick at a time: no tick is skipped, merged or caught up, and connected clients always observe every tick. Speed is a consequence, never the goal.",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.robusttick.RobustTickMod"
+		]
+	},
+	"mixins": [
+		"robusttick.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.18.2",
+		"minecraft": ">=1.21.11 <1.21.12",
+		"java": ">=21",
+		"carpet": "*"
+	}
+}

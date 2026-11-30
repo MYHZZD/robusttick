@@ -1,0 +1,27 @@
+{
+	"required": true,
+	"package": "com.robusttick.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"BlockableEventLoopAccessor",
+		"MinecraftServerMixin",
+		"MinecraftServerTickChildrenMixin",
+		"PlayerChunkSenderAccessor",
+		"ServerCommonPacketListenerAccessor",
+		"ServerEntityMixin",
+		"ServerEntitySyncMixin",
+		"ServerTickRateManagerAccessor",
+		"ThreadedLevelLightEngineAccessor"
+	],
+	"client": [
+		"ClientEntitySyncMixin",
+		"ClientMoveEntityMixin",
+		"ClientPacketListenerMixin",
+		"DeltaTrackerMixin",
+		"LivingEntityAccessor",
+		"MinecraftClientMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -1,0 +1,37 @@
+# Gradle project cache (Loom unpacks and remaps Minecraft here) and build output.
+.gradle/
+build/
+out/
+classes/
+
+# Release jars collected by the aggregate build at the repository root.
+output/
+
+# runServer / runClient working directories, one per version project.
+run/
+logs/
+crash-reports/
+*.log
+hs_err_pid*.log
+replay_*.log
+*.hprof
+*.jfr
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+bin/
+.classpath
+.project
+*.launch
+
+# OS
+*.DS_Store
+Thumbs.db
+
+# libs/*.jar is intentionally tracked: each version project needs the Carpet jar
+# of its Minecraft version to compile, and Carpet is MIT-licensed.

@@ -1,0 +1,36 @@
+// Aggregate entry point of the repository. This project has no source of its
+// own: it only forwards the lifecycle tasks to the version builds included in
+// settings.gradle, so a single "gradlew build" produces every supported jar.
+
+def versionBuilds = gradle.includedBuilds
+
+tasks.register('build') {
+	group = 'build'
+	description = 'Builds every Minecraft version under versions/ into output/.'
+	dependsOn versionBuilds.collect { it.task(':build') }
+}
+
+// output/ must describe the current sources only. Without this, a version bump
+// would leave the previous release jar in the repository root next to the new
+// one and it would be unclear which file to ship. Only *.jar is deleted;
+// anything else placed in output/ is left alone.
+def outputDir = layout.projectDirectory.dir('output')
+
+tasks.register('cleanOutput') {
+	group = 'build'
+	description = 'Deletes the release jars in output/, leaving any other file there.'
+	doLast {
+		def dir = outputDir.asFile
+		if (!dir.isDirectory()) {
+			return
+		}
+		dir.listFiles().findAll { it.isFile() && it.name.endsWith('.jar') }.each { it.delete() }
+	}
+}
+
+tasks.register('clean') {
+	group = 'build'
+	description = 'Removes the per-version build directories and the release jars in output/.'
+	dependsOn versionBuilds.collect { it.task(':clean') }
+	dependsOn 'cleanOutput'
+}

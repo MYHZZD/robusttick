@@ -1,0 +1,44 @@
+plugins {
+	id 'fabric-loom' version "${loom_version}"
+}
+
+// Shared wiring (common sources, Java target, output directory) lives here; this
+// file keeps only what is specific to 1.21.11.
+apply from: file("../../gradle/version-common.gradle")
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+	// 1.21.x has no deobfuscated runtime: the game ships obfuscated and Loom
+	// remaps the built jar to intermediary. Official Mojang mappings are used so
+	// that the shared source keeps the same net.minecraft.* names as the 26.3
+	// build, where no remapping happens at all.
+	mappings loom.officialMojangMappings()
+
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// fabric-loader 0.20.1 declares no transitive dependencies, and the 1.21.x
+	// Loom line does not add the loader's development dependencies the way the
+	// 26.x line does. Mixin is needed to compile the accessor, and Mixin plus ASM
+	// must be on the classpath for the development launch, where the loader does
+	// not bundle them. None of these are packaged into the mod.
+	compileOnly "net.fabricmc:sponge-mixin:${project.mixin_version}"
+	runtimeOnly "net.fabricmc:sponge-mixin:${project.mixin_version}"
+	runtimeOnly "io.github.llamalad7:mixinextras-fabric:${project.mixinextras_version}"
+
+	def asmVersion = project.asm_version
+	runtimeOnly "org.ow2.asm:asm:${asmVersion}"
+	runtimeOnly "org.ow2.asm:asm-analysis:${asmVersion}"
+	runtimeOnly "org.ow2.asm:asm-commons:${asmVersion}"
+	runtimeOnly "org.ow2.asm:asm-tree:${asmVersion}"
+	runtimeOnly "org.ow2.asm:asm-util:${asmVersion}"
+
+	// Carpet is a compile and development-runtime dependency only. The built jar
+	// declares Carpet as a required mod, so it is never bundled here.
+	//
+	// The released Carpet jar is intermediary-named, so it must go through Loom's
+	// remapping configurations. Plain compileOnly would fail to resolve
+	// carpet.CarpetExtension's method descriptors.
+	modCompileOnly files("libs/fabric-carpet-1.21.11-1.4.194+v251223.jar")
+	modRuntimeOnly files("libs/fabric-carpet-1.21.11-1.4.194+v251223.jar")
+}

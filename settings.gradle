@@ -1,0 +1,26 @@
+// Composite build root.
+//
+// The mod source is shared, but every Minecraft version needs the Fabric Loom
+// release of its own era (26.x uses the 1.19 line, 1.21.x the 1.13 line), and two
+// Loom versions cannot share one build class loader. Each directory under
+// versions/ is therefore an independent Gradle build, pulled in here; the build
+// and clean tasks in build.gradle fan out to all of them.
+//
+// Adding a version needs no edit to this file: any directory under versions/
+// that contains a build.gradle is picked up automatically, so a copied version
+// project starts participating in "gradlew build" immediately.
+
+rootProject.name = 'robusttick'
+
+def versionsDir = file('versions')
+def versionProjects = versionsDir.directory
+	? versionsDir.listFiles().findAll { dir -> dir.directory && new File(dir, 'build.gradle').isFile() }.sort { it.name }
+	: []
+
+versionProjects.each { dir ->
+	includeBuild(dir) {
+		// Build names become task path segments, so a dot is not allowed:
+		// versions/26.3 is registered as mc26_3.
+		name = 'mc' + dir.name.replace('.', '_')
+	}
+}
