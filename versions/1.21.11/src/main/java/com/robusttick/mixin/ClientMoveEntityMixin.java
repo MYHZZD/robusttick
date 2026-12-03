@@ -22,7 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ClientMoveEntityMixin {
 	@Inject(method = "handleMoveEntity", at = @At("HEAD"))
 	private void robusttick$captureMove(ClientboundMoveEntityPacket packet, CallbackInfo callback) {
-		Minecraft minecraft = clientThread();
+		Minecraft minecraft = robusttick$moveClientThread();
 		if (minecraft == null) {
 			return;
 		}
@@ -44,7 +44,7 @@ public abstract class ClientMoveEntityMixin {
 
 	@Inject(method = "handleSetEntityMotion", at = @At("HEAD"))
 	private void robusttick$captureMotion(ClientboundSetEntityMotionPacket packet, CallbackInfo callback) {
-		Minecraft minecraft = clientThread();
+		Minecraft minecraft = robusttick$moveClientThread();
 		if (minecraft == null) {
 			return;
 		}
@@ -55,7 +55,7 @@ public abstract class ClientMoveEntityMixin {
 		ClientEntitySync.recordMovement(entity, packet.getMovement());
 	}
 
-	private static Minecraft clientThread() {
+	private static Minecraft robusttick$moveClientThread() {
 		if (!ClientTickBarrier.isActive()) {
 			return null;
 		}

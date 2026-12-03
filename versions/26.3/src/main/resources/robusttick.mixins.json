@@ -4,19 +4,26 @@
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
 		"BlockableEventLoopAccessor",
+		"ChunkMapAccessor",
+		"ListenerAndPacketMixin",
 		"MinecraftServerMixin",
 		"MinecraftServerTickChildrenMixin",
+		"PacketProcessorAccessor",
 		"PlayerChunkSenderAccessor",
+		"ServerChunkCacheAccessor",
 		"ServerCommonPacketListenerAccessor",
-		"ServerEntityMixin",
 		"ServerEntitySyncMixin",
+		"ServerLevelAccessor",
 		"ServerTickRateManagerAccessor",
-		"ThreadedLevelLightEngineAccessor"
+		"ThreadedLevelLightEngineAccessor",
+		"TickCommandMixin"
 	],
 	"client": [
+		"ClientCommonPacketListenerMixin",
 		"ClientEntitySyncMixin",
 		"ClientMoveEntityMixin",
 		"ClientPacketListenerMixin",
+		"ClientPositionSyncMixin",
 		"DeltaTrackerMixin",
 		"LivingEntityAccessor",
 		"MinecraftClientMixin"

@@ -9,7 +9,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * client was actually willing to tick. When the world does not speed up, the
  * decisive question is whether the client produced ticks and frames at all, or
  * whether it was blocked in the barrier; these counters answer it without a
- * profiler.
+ * profiler. In robust mode the expected ratio is ten ticks per frame, so a value
+ * far from that immediately shows that a pause, a freeze or a stuck round is
+ * holding the loop.
  *
  * <p>Written from the render thread only; the counters are atomic because they are
  * read across the window swap.
@@ -20,12 +22,10 @@ public final class ClientTickDiagnostics {
 
 	private static final AtomicLong ticks = new AtomicLong();
 	private static final AtomicLong frames = new AtomicLong();
-	private static final AtomicLong targetQueries = new AtomicLong();
 
 	private static volatile long windowStartNanos;
 	private static volatile long windowTicks;
 	private static volatile long windowFrames;
-	private static volatile long windowTargetQueries;
 
 	private ClientTickDiagnostics() {
 	}
@@ -41,11 +41,6 @@ public final class ClientTickDiagnostics {
 		maybeReport(System.nanoTime());
 	}
 
-	/** One consultation of the client tick target. */
-	public static void onTargetQuery() {
-		targetQueries.incrementAndGet();
-	}
-
 	private static void maybeReport(long now) {
 		long start = windowStartNanos;
 		if (start == 0L) {
@@ -58,20 +53,19 @@ public final class ClientTickDiagnostics {
 
 		long totalTicks = ticks.get();
 		long totalFrames = frames.get();
-		long totalQueries = targetQueries.get();
 		long deltaTicks = totalTicks - windowTicks;
 		long deltaFrames = totalFrames - windowFrames;
-		long deltaQueries = totalQueries - windowTargetQueries;
 		double seconds = (now - start) / 1_000_000_000.0D;
 
 		windowStartNanos = now;
 		windowTicks = totalTicks;
 		windowFrames = totalFrames;
-		windowTargetQueries = totalQueries;
 
 		RobustTickMod.LOGGER.info(
-				"Robust tick client: {} frames/s, {} ticks/s, {} tick target queries/s",
-				format(deltaFrames / seconds), format(deltaTicks / seconds), format(deltaQueries / seconds));
+				"Robust tick client: {} frames/s, {} ticks/s, {} ticks per frame",
+				format(deltaFrames / seconds),
+				format(deltaTicks / seconds),
+				format(deltaTicks / (double) Math.max(deltaFrames, 1L)));
 	}
 
 	private static String format(double value) {

@@ -1,9 +1,11 @@
 {
-	"robusttick.command.enabled": "稳健刻已开启：服务器刻与客户端刻现在严格一比一交替；每一刻都会等所有延后运算完成，并等客户端收齐、应用所需区块。录制/回放时机由 Flashback 决定。",
+	"robusttick.command.enabled": "稳健刻已开启：服务器刻与客户端刻严格一比一交替，客户端每帧跑十刻；每一刻都等所有延后运算和区块写盘完成，并等客户端应用本刻的包之后，才跑它自己的刻。",
 	"robusttick.command.disabled": "稳健刻已关闭：客户端刻不再等待服务器刻，服务器回到配置的刻速。",
 	"robusttick.command.not_enabled": "稳健刻当前未开启。",
 	"robusttick.command.status": "稳健刻：已开 %s 个服务器刻、已完成 %s 个客户端刻、取消 %s 轮、未配对客户端刻 %s 个，历时 %s 秒，每秒 %s 刻。",
 	"robusttick.command.status_mismatch": "稳健刻：有 %s 个服务器刻没有完成的客户端刻，另有 %s 个客户端刻未配对；这段录制不是干净的一比一序列。",
-	"robusttick.command.status_phases": "稳健刻每刻耗时：延后运算 %s 毫秒、地形 %s 毫秒、flush %s 毫秒、等客户端 %s 毫秒。",
+	"robusttick.command.status_phases": "稳健刻每刻耗时：实体同步 %s 毫秒、延后运算 %s 毫秒、写盘 %s 毫秒、地形 %s 毫秒、flush %s 毫秒、等客户端 %s 毫秒。",
+	"robusttick.command.status_client": "稳健刻客户端：本次开启以来等轮次 %s 毫秒，应用包 %s 毫秒。",
+	"robusttick.command.step_blocked": "稳健刻开启期间不能使用 /tick step：单步会让服务器走一刻而客户端不走，录像会缺刻。先用 /tick robust false 关闭稳健刻。",
 	"robusttick.command.aborted": "稳健刻已自动关闭：%s"
 }

@@ -116,6 +116,12 @@ public final class ClientEntitySync {
 	 * Returns the target for {@code entity}, creating it on the first packet of the
 	 * tick. The first packet captures the previous position, which is what the
 	 * renderer must interpolate from.
+	 *
+	 * <p>Displays are included: a display's position is controlled by the server's
+	 * deferred sync, and the recorder must see that end-of-tick target. Their own
+	 * interpolation is cancelled by {@link #applyAll} just like any other entity,
+	 * so the recorded tick is the server state rather than a partial interpolation
+	 * step.
 	 */
 	private static Target targetFor(Entity entity) {
 		if (entity == null) {

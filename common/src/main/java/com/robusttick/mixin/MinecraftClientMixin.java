@@ -3,7 +3,6 @@ package com.robusttick.mixin;
 import com.robusttick.ClientTickBarrier;
 import com.robusttick.ClientTickDiagnostics;
 import com.robusttick.RobustTick;
-import com.robusttick.RobustTickMod;
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.MinecraftServer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -11,9 +10,6 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Couples the client tick loop to the robust-tick loop.
@@ -21,27 +17,31 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Four pieces:
  *
  * <ul>
- *   <li>the client's tick target is lowered to the floor, so it is willing to run
- *       as many ticks per frame as vanilla allows instead of one per configured
- *       period (the companion change in {@code DeltaTrackerMixin} makes the frame
- *       actually ask for that many);</li>
+ *   <li>the client publishes whether it is paused, once per frame and once per
+ *       tick, so the server can cancel a round instead of waiting for a tick
+ *       that a paused client will never produce;</li>
  *   <li>a client tick may only start when the server has opened a round it has
  *       not served yet;</li>
  *   <li>before that tick runs, and repeatedly while it waits, the client applies
- *       its pending packets and deferred tasks. This is what makes "the server
- *       opened a round" mean "the client has processed everything the server sent
- *       for this tick" instead of "the client happens to be due for a tick";</li>
+ *       its pending packets and deferred tasks; after the end-of-tick marker is
+ *       seen it drains once more, so the tick cannot start with part of the
+ *       round still queued;</li>
  *   <li>the tick is counted when it returns, which is the signal the server's
  *       barrier waits for.</li>
  * </ul>
  *
- * <p>Nothing here caps the rate: the loop runs as fast as the work allows, and
- * every admitted tick waits for the server, so a fast client can never outrun it.
+ * <p>The number of client ticks per frame is decided by {@code DeltaTrackerMixin},
+ * which forces the vanilla loop to ten ticks; this class no longer runs extra
+ * ticks before the frame. Nothing here caps the rate: the loop runs as fast as
+ * the work allows, and every admitted tick waits for the server, so a fast client
+ * can never outrun it.
  *
- * <p>The barrier is skipped whenever the client could not possibly be paired with
- * a tick: no integrated server (multiplayer or a replay server), not in a level,
- * robust mode off, or the server paused/frozen. In those states the tick runs
- * unpaired, which is correct because the world is not advancing on either side.
+ * <p>The barrier is skipped only when robust mode is off: then the tick runs
+ * normally and is counted as unpaired for diagnostics. While robust mode is on
+ * and the client is in a world, a tick that cannot be paired is cancelled rather
+ * than allowed to run: the world is paused, frozen, unloading, or the wait ended
+ * without an admitted round. This keeps Flashback from recording a client tick
+ * that has no server tick behind it.
  *
  * <p>{@code @Mixin} sorts ascending by priority before applying, so a higher
  * number is applied later and its callback runs later at the same injection
@@ -53,103 +53,60 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Mixin(value = Minecraft.class, priority = 1100)
 public abstract class MinecraftClientMixin {
 	/**
-	 * Smallest tick target in milliseconds, i.e. the client asks for a tick at most
-	 * once per millisecond. This is not a rate limit: vanilla already caps how many
-	 * ticks one frame may run, and every tick still waits for a round from the
-	 * server, so the loop cannot outrun the work.
-	 */
-	@Unique
-	private static final float ROBUSTTICK_MIN_TARGET_MS = 1.0F;
-
-	/** True once the tick target has been reported, so the log gets one line. */
-	@Unique
-	private static final AtomicBoolean ROBUSTTICK_TARGET_REPORTED = new AtomicBoolean();
-
-	/**
-	 * Ticks this injection runs at the start of every frame, in addition to the up
-	 * to ten vanilla runs afterwards. Every one of them waits for a server round,
-	 * so the total is bounded by the server, not by this constant.
-	 */
-	@Unique
-	private static final int ROBUSTTICK_TICKS_PER_FRAME = 10;
-
-	/**
-	 * Removes the client's tick-rate cap by lowering its tick target to the floor.
-	 *
-	 * <p>Vanilla derives the target from {@code 1000 / tick rate}, which is exactly
-	 * the cap robust mode must not impose: with it the client only offers one tick
-	 * every 50 ms at 20 TPS, so the barrier can serve at most 20 rounds per second
-	 * no matter how fast the server is.
-	 *
-	 * <p>The target is deliberately a constant and not a measured period. A measured
-	 * period contains the time the server spent waiting for this very client, so
-	 * feeding it back as the target makes the loop lock itself at whatever rate it
-	 * happened to start at.
-	 */
-	@Inject(method = "getTickTargetMillis", at = @At("RETURN"), cancellable = true)
-	private void robusttick$removeTickRateCap(float defaultMs, CallbackInfoReturnable<Float> callback) {
-		Float vanillaTarget = callback.getReturnValue();
-		if (!ClientTickBarrier.isActive() || vanillaTarget == null) {
-			return;
-		}
-
-		ClientTickDiagnostics.onTargetQuery();
-		if (ROBUSTTICK_TARGET_REPORTED.compareAndSet(false, true)) {
-			RobustTickMod.LOGGER.info(
-					"Robust tick: client tick target consulted (default {} ms, vanilla {} ms, using {} ms)",
-					defaultMs, vanillaTarget, ROBUSTTICK_MIN_TARGET_MS);
-		}
-
-		if (ROBUSTTICK_MIN_TARGET_MS < vanillaTarget) {
-			callback.setReturnValue(ROBUSTTICK_MIN_TARGET_MS);
-		}
-	}
-
-	/**
-	 * Runs the frame's shared ticks before vanilla decides how many ticks are due.
-	 *
-	 * <p>Vanilla asks the delta tracker how many ticks a frame owes and runs at most
-	 * that many. That number is derived from the tick target, but it is the single
-	 * place that decides the client's whole tick rate, and in practice it kept the
-	 * client at one tick per frame regardless of the target. Running the extra ticks
-	 * here removes the dependency on that decision entirely.
-	 *
-	 * <p>This is safe in either direction: every one of these ticks waits in the
-	 * barrier for a round the server must open first, so the client cannot outrun the
-	 * server, and a slow server simply makes the frame longer instead of accumulating
-	 * a backlog.
+	 * Counts the frame before its ticks run. The frame count is diagnostic only;
+	 * the tick count is forced by {@code DeltaTrackerMixin}, so the ratio the log
+	 * shows is the ticks-per-frame the loop actually achieved.
 	 */
 	@Inject(method = "runTick", at = @At("HEAD"))
-	private void robusttick$runTicksBeforeFrame(boolean renderLevel, CallbackInfo callback) {
+	private void robusttick$beginFrame(boolean renderLevel, CallbackInfo callback) {
 		ClientTickDiagnostics.onFrame();
-		if (!renderLevel || !ClientTickBarrier.isActive()) {
-			return;
-		}
-		Minecraft minecraft = (Minecraft) (Object) this;
-		if (minecraft.level == null || minecraft.getSingleplayerServer() == null) {
-			return;
-		}
-		if (minecraft.isPaused() || RobustTick.isClientPaused()) {
-			// Pausing stops both sides. Extra client ticks here would make Flashback
-			// record frames without a matching server tick.
-			return;
-		}
-		for (int i = 0; i < ROBUSTTICK_TICKS_PER_FRAME; i++) {
-			minecraft.tick();
-		}
+		robusttick$publishClientState((Minecraft) (Object) this);
 	}
 
-	@Inject(method = "tick", at = @At("HEAD"))
+	/**
+	 * Publishes the pause state again after the frame has applied it.
+	 *
+	 * <p>The game assigns its pause flag at the very end of {@code runTick}, after
+	 * the ticks and the render. That assignment is what a paused client observes
+	 * on its next frame, so the server has to learn about it here; a publish only
+	 * at the start of a tick would never run, because a paused client produces no
+	 * ticks at all.
+	 */
+	@Inject(method = "runTick", at = @At("RETURN"))
+	private void robusttick$endFrame(boolean renderLevel, CallbackInfo callback) {
+		robusttick$publishClientState((Minecraft) (Object) this);
+	}
+
+	@Inject(method = "tick", at = @At("HEAD"), cancellable = true)
 	private void robusttick$awaitTurn(CallbackInfo callback) {
-		ClientTickDiagnostics.onTick();
-		ClientTickBarrier.beginTurn();
 		Minecraft minecraft = (Minecraft) (Object) this;
-		if (!robusttick$pairedWithServer(minecraft)) {
+		robusttick$publishClientState(minecraft);
+		ClientTickBarrier.beginTurn();
+
+		if (!ClientTickBarrier.isActive()) {
+			// Robust mode is off; this is a normal vanilla client tick.
+			ClientTickDiagnostics.onTick();
 			return;
 		}
+		if (!robusttick$pairedWithServer(minecraft)) {
+			// The world is paused, frozen, unloading or otherwise not opening
+			// rounds. Do not run an unpaired tick: Flashback would record it and
+			// the next paired tick would have to catch up with two server ticks.
+			callback.cancel();
+			return;
+		}
+
 		ClientTickBarrier.awaitTurn(
 				() -> robusttick$pairedWithServer(minecraft),
 				() -> robusttick$applyPendingWork(minecraft));
+
+		if (ClientTickBarrier.isActive() && !ClientTickBarrier.hasAdmittedTurn()) {
+			// The wait ended without a round (pause, freeze, cancellation or a mode
+			// switch). Running the tick now would be unpaired; skip it instead.
+			callback.cancel();
+			return;
+		}
+		ClientTickDiagnostics.onTick();
 	}
 
 	@Inject(method = "tick", at = @At("RETURN"))
@@ -170,6 +127,19 @@ public abstract class MinecraftClientMixin {
 	private static void robusttick$applyPendingWork(Minecraft minecraft) {
 		minecraft.packetProcessor().processQueuedPackets();
 		((BlockableEventLoopAccessor) (Object) minecraft).robusttick$runAllTasks();
+	}
+
+	/**
+	 * Records whether this client is in a state where it will not tick. The server
+	 * thread reads the flag while it waits for a round, so the value must be
+	 * published from the client thread wherever the game may enter or leave pause.
+	 */
+	@Unique
+	private static void robusttick$publishClientState(Minecraft minecraft) {
+		if (!ClientTickBarrier.isActive()) {
+			return;
+		}
+		ClientTickBarrier.setClientSidePaused(minecraft.isPaused() || RobustTick.isClientPaused());
 	}
 
 	/**

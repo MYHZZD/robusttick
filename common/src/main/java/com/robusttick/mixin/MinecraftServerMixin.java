@@ -24,6 +24,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(MinecraftServer.class)
 public abstract class MinecraftServerMixin {
+	/**
+	 * Applies gameplay packets that arrived while the previous tick's barrier was
+	 * waiting, before the vanilla tick starts.
+	 *
+	 * <p>The barrier drains the inbound queue itself but handles only
+	 * barrier-critical packets (chunk batch acknowledgements and keepalives);
+	 * everything else is kept in {@link RobustTick}'s deferred queue. Running that
+	 * queue here preserves arrival order with the packets that are still in the
+	 * vanilla queue and keeps all gameplay effects inside a tick.
+	 */
+	@Inject(method = "processPacketsAndTick", at = @At("HEAD"))
+	private void robusttick$flushDeferredPackets(boolean sprinting, CallbackInfo callback) {
+		RobustTick.flushDeferredPackets();
+	}
+
 	@Inject(method = "processPacketsAndTick", at = @At("TAIL"))
 	private void robusttick$awaitTickCompletion(boolean sprinting, CallbackInfo callback) {
 		RobustTick.awaitTickCompletion((MinecraftServer) (Object) this);

@@ -27,12 +27,19 @@ import java.util.function.BooleanSupplier;
  * so a client tick can never be completed "too late" and release a subsequent
  * server tick without being counted.
  *
- * <p>Before the admitted tick runs, {@code pump} is invoked once more. It
- * applies everything the client has received so far (packets and deferred
- * tasks) on the calling thread, so the tick begins with the world state the
+ * <p>Before the admitted tick runs, {@code pump} is invoked once more after the
+ * end-of-tick marker has been observed. The marker is queued behind every packet
+ * of the round, so this second drain applies those packets on the client thread
+ * before the tick starts; the tick therefore begins with the world state the
  * server produced, not the state from before the packets arrived. The pump also
  * runs while the client waits, so a parked client can still acknowledge packets
  * the server is waiting for.
+ *
+ * <p>The client's own pause state is published here as well. It is set from the
+ * client thread at the end of every frame, where the game applies the pause
+ * flag, and is read by the server thread inside the round wait; without it the
+ * server would keep waiting for a client tick that a paused client will never
+ * produce.
  *
  * <p>Threading: the server thread opens rounds and cancels them; the client
  * thread claims and completes them. The round state, the counters and the
@@ -84,6 +91,29 @@ public final class ClientTickBarrier {
 	/** The round the server is currently waiting for, or null. */
 	private static final AtomicReference<Round> currentRound = new AtomicReference<>();
 
+	/**
+	 * Highest server round whose end-of-tick packet has been processed by this
+	 * client.
+	 *
+	 * <p>The round counter alone only says that the server started waiting. It
+	 * does not say that the packets produced by that server tick have crossed the
+	 * connection and been applied. The server therefore sends a marker after all
+	 * other packets of the tick and before opening the round; this field is that
+	 * marker's sequence. A round may be claimed only when its marker is visible;
+	 * the packet queue is then drained once more on the client thread, which makes
+	 * "the client has applied the tick's data" a fact rather than a timing
+	 * assumption.
+	 */
+	private static final AtomicLong lastTickMarker = new AtomicLong();
+
+	/**
+	 * Set by the client thread when the game reaches a state in which it will not
+	 * produce a tick (pause screen, frozen server). The server thread reads it
+	 * while waiting for a round and cancels the round instead of waiting for the
+	 * ten-second timeout.
+	 */
+	private static volatile boolean clientSidePaused;
+
 	/** Set by the client tick that claimed a round, so only admitted ticks are counted. */
 	private static final ThreadLocal<Round> admitted = new ThreadLocal<>();
 
@@ -98,6 +128,14 @@ public final class ClientTickBarrier {
 	private static volatile long ticksAtActivation;
 	private static volatile long cancelledAtActivation;
 	private static volatile long unpairedAtActivation;
+
+	/** Nanoseconds the client spent waiting for a round and draining the post-marker packets. */
+	private static final AtomicLong clientWaitNanos = new AtomicLong();
+	private static final AtomicLong clientApplyNanos = new AtomicLong();
+
+	/** Counter values at activation, so the status report covers one session. */
+	private static volatile long waitAtActivation;
+	private static volatile long applyAtActivation;
 
 	private ClientTickBarrier() {
 	}
@@ -115,14 +153,23 @@ public final class ClientTickBarrier {
 		if (active == value) {
 			return;
 		}
-		active = value;
 		if (value) {
+			// Reset the marker before making the handshake visible. A marker that
+			// arrives after this point belongs to the new session; one that arrives
+			// during a previous session must not make the first round claimable.
+			lastTickMarker.set(0L);
 			activatedAtNanos = System.nanoTime();
 			roundsAtActivation = serverRounds.get();
 			ticksAtActivation = clientTicks.get();
 			cancelledAtActivation = cancelledRounds.get();
 			unpairedAtActivation = unpairedTicks.get();
+			waitAtActivation = clientWaitNanos.get();
+			applyAtActivation = clientApplyNanos.get();
+			clientSidePaused = false;
+			active = true;
 		} else {
+			active = false;
+			clientSidePaused = false;
 			currentRound.set(null);
 		}
 	}
@@ -130,6 +177,20 @@ public final class ClientTickBarrier {
 	/** True while robust mode owns the client tick. */
 	public static boolean isActive() {
 		return active;
+	}
+
+	/**
+	 * Records whether the client is currently in a state in which it will not
+	 * produce a tick. Called from the client thread once per frame and once per
+	 * tick; read from the server thread inside the round wait.
+	 */
+	public static void setClientSidePaused(boolean paused) {
+		clientSidePaused = paused;
+	}
+
+	/** True while the client has published that it is paused or frozen. */
+	public static boolean isClientSidePaused() {
+		return clientSidePaused;
 	}
 
 	/**
@@ -141,6 +202,39 @@ public final class ClientTickBarrier {
 		Round round = new Round(serverRounds.incrementAndGet());
 		currentRound.set(round);
 		return round;
+	}
+
+	/**
+	 * Number the next {@link #openRound()} will use.
+	 *
+	 * <p>Called on the server thread to put the same number in the tick-end
+	 * marker before the round is published. The server is the only writer of
+	 * {@link #serverRounds}, so the value cannot change between this call and
+	 * {@code openRound()}.
+	 */
+	public static long nextRoundNumber() {
+		return serverRounds.get() + 1L;
+	}
+
+	/**
+	 * Client side: records that all packets of server round {@code number} have
+	 * been processed.
+	 *
+	 * <p>Called from the marker packet handler. Only the highest number is kept;
+	 * markers cannot arrive out of order on one connection, but keeping a maximum
+	 * also makes a duplicate or replayed marker harmless. While the handshake is
+	 * inactive (multiplayer, replay, mode off) the marker is ignored.
+	 */
+	public static void markServerTick(long number) {
+		if (!active || number <= 0L) {
+			return;
+		}
+		lastTickMarker.accumulateAndGet(number, Math::max);
+	}
+
+	/** True once the end-of-tick marker for {@code round} has been processed. */
+	public static boolean hasSeenTickMarker(long round) {
+		return lastTickMarker.get() >= round;
 	}
 
 	/** True once a client tick has claimed and completed {@code round}, or it was cancelled. */
@@ -194,6 +288,16 @@ public final class ClientTickBarrier {
 		return (System.nanoTime() - start) / 1_000_000L;
 	}
 
+	/** Milliseconds the client spent waiting for a round since activation. */
+	public static long clientWaitMillis() {
+		return (clientWaitNanos.get() - waitAtActivation) / 1_000_000L;
+	}
+
+	/** Milliseconds the client spent applying post-marker packets since activation. */
+	public static long clientApplyMillis() {
+		return (clientApplyNanos.get() - applyAtActivation) / 1_000_000L;
+	}
+
 	/**
 	 * Client side: clears any admission left over from a tick that did not return
 	 * normally.
@@ -216,12 +320,20 @@ public final class ClientTickBarrier {
 	 * the server is still in a state that opens rounds (level loaded, mode on,
 	 * server running and not paused). {@code pump} applies pending work on the
 	 * calling thread and is called both while waiting and once more right after a
-	 * round becomes available, so the tick never starts on a state that predates
-	 * the packets the server sent for that round.
+	 * round becomes available.
+	 *
+	 * <p>A round is claimable only after its end-of-tick marker has been observed.
+	 * The marker is sent after every other packet of that server tick and before
+	 * the round is opened, so seeing it proves the client already has the tick's
+	 * packets queued. The pump then runs a second time, which applies those packets
+	 * before the tick starts; without that second drain the client could begin a
+	 * tick with part of the round still in its queue, and the per-entity target map
+	 * would keep only the next packet seen later.
 	 *
 	 * <p>Returns without admitting a tick when the handshake is inactive or the
-	 * pairing is lost; the caller then runs the tick unpaired, which is counted
-	 * by {@link #completeTurn()}.
+	 * pairing is lost. The caller checks {@link #hasAdmittedTurn()}: while robust
+	 * mode is still active it cancels the tick instead of recording an unpaired
+	 * client tick; when the mode was switched off it lets the normal tick run.
 	 */
 	public static void awaitTurn(BooleanSupplier stillPaired, Runnable pump) {
 		if (!active || !stillPaired.getAsBoolean()) {
@@ -232,24 +344,45 @@ public final class ClientTickBarrier {
 		// tick body) must not be counted twice.
 		admitted.remove();
 
-		while (true) {
-			Round round = currentRound.get();
-			boolean open = round != null && round.state.get() == OPEN;
+		long waitStart = System.nanoTime();
+		boolean admittedRound = false;
+		try {
+			while (true) {
+				Round round = currentRound.get();
+				boolean open = round != null && round.state.get() == OPEN;
 
-			pump.run();
-			if (!active || !stillPaired.getAsBoolean()) {
-				return;
+				pump.run();
+				if (!active || !stillPaired.getAsBoolean()) {
+					return;
+				}
+
+				if (open && hasSeenTickMarker(round.number())) {
+					// The marker is observed on the network thread after every packet
+					// of the round has been enqueued. Draining again here applies them
+					// on the client thread before the tick starts.
+					long applyStart = System.nanoTime();
+					pump.run();
+					clientApplyNanos.addAndGet(System.nanoTime() - applyStart);
+
+					if (!active || !stillPaired.getAsBoolean()) {
+						return;
+					}
+					if (round.state.compareAndSet(OPEN, CLAIMED)) {
+						admitted.set(round);
+						admittedRound = true;
+						return;
+					}
+				}
+
+				// Either the current round is already completed/cancelled, or another
+				// thread claimed it between the check and the CAS. Wait for the next
+				// round instead of spinning on the same one.
+				LockSupport.parkNanos(PARK_NANOS);
 			}
-
-			if (open && round.state.compareAndSet(OPEN, CLAIMED)) {
-				admitted.set(round);
-				return;
+		} finally {
+			if (admittedRound) {
+				clientWaitNanos.addAndGet(System.nanoTime() - waitStart);
 			}
-
-			// Either the current round is already completed/cancelled, or another
-			// thread claimed it between the check and the CAS. Wait for the next
-			// round instead of spinning on the same one.
-			LockSupport.parkNanos(PARK_NANOS);
 		}
 	}
 
@@ -270,5 +403,17 @@ public final class ClientTickBarrier {
 		if (round.state.compareAndSet(CLAIMED, COMPLETED)) {
 			clientTicks.incrementAndGet();
 		}
+	}
+
+	/**
+	 * Client side: true when the current client tick has claimed a server round.
+	 *
+	 * <p>The client mixin uses this immediately after {@link #awaitTurn}: if the
+	 * handshake is still active but the wait returned without an admission (pause,
+	 * freeze, or a round cancelled before it could be claimed), the tick must be
+	 * cancelled rather than run unpaired and recorded by Flashback.
+	 */
+	public static boolean hasAdmittedTurn() {
+		return admitted.get() != null;
 	}
 }

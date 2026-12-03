@@ -28,7 +28,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ClientPacketListenerMixin {
 	@Inject(method = "handleTeleportEntity", at = @At("HEAD"))
 	private void robusttick$captureTeleport(ClientboundTeleportEntityPacket packet, CallbackInfo callback) {
-		Minecraft minecraft = clientThread();
+		Minecraft minecraft = robusttick$clientThread();
 		if (minecraft == null) {
 			return;
 		}
@@ -44,7 +44,7 @@ public abstract class ClientPacketListenerMixin {
 
 	@Inject(method = "handleRotateMob", at = @At("HEAD"))
 	private void robusttick$captureHeadYaw(ClientboundRotateHeadPacket packet, CallbackInfo callback) {
-		Minecraft minecraft = clientThread();
+		Minecraft minecraft = robusttick$clientThread();
 		if (minecraft == null) {
 			return;
 		}
@@ -56,7 +56,7 @@ public abstract class ClientPacketListenerMixin {
 	}
 
 	/** Null unless the handshake is active and this is the client thread with a level. */
-	private static Minecraft clientThread() {
+	private static Minecraft robusttick$clientThread() {
 		if (!ClientTickBarrier.isActive()) {
 			return null;
 		}
